@@ -1456,23 +1456,35 @@ drawSteps();drawInfo();drawParts();apply();
  function dedupe(L){const s=new Set(),o=[];L.sort((a,b)=>(a[3]==='c'?0:1)-(b[3]==='c'?0:1));for(const p of L){const k=Math.round(p[0]*10)+','+Math.round(p[1]*10);if(!s.has(k)){s.add(k);o.push(p)}}return o}
  // ---- imatge de fons (el que es veu darrere del tall) ----
  function bgImg(bb=ST.bb,pmax=6,lim=6000,depth=true){lim=Math.min(lim,(ren.capabilities&&ren.capabilities.maxTextureSize)||4096);const A=ax2(),w=bb[2]-bb[0],h=bb[3]-bb[1],cx=(bb[0]+bb[2])/2000,cy=(bb[1]+bb[3])/2000;
-  const pxmm=Math.min(pmax,lim/Math.max(w,h)),W=Math.max(16,Math.round(w*pxmm)),H=Math.max(16,Math.round(h*pxmm));
+  const gl0=ren.getContext(),iOS=/iP(hone|ad|od)/.test(navigator.userAgent)||(/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1);
+  // límits reals de la targeta gràfica: a l'iPhone/iPad el llenç gran es retalla sense avisar (i el plànol surt ampliat)
+  try{const vd=gl0.getParameter(gl0.MAX_VIEWPORT_DIMS),rb=gl0.getParameter(gl0.MAX_RENDERBUFFER_SIZE);lim=Math.min(lim,vd[0],vd[1],rb)}catch(_){}
+  if(iOS)lim=Math.min(lim,4096);const maxA=iOS?4096*4096*0.9:8192*8192;
+  let pxmm=Math.min(pmax,lim/Math.max(w,h),Math.sqrt(maxA/Math.max(1,w*h))),W=Math.max(16,Math.round(w*pxmm)),H=Math.max(16,Math.round(h*pxmm));
   const ctr=new T.Vector3(A.rt[0]*cx+A.up[0]*cy,A.rt[1]*cx+A.up[1]*cy,A.rt[2]*cx+A.up[2]*cy);
   // el centre al llarg de la normal: el del moble
   const n=new T.Vector3(...A.tw),cc=new T.Vector3(...C);ctr.addScaledVector(n,cc.dot(n)-ctr.dot(n));
-  const oc=new T.OrthographicCamera(-w/2000,w/2000,h/2000,-h/2000,0.01,RM*8);oc.up.set(...A.up);oc.position.copy(ctr).addScaledVector(n,RM*4);oc.lookAt(ctr);oc.updateProjectionMatrix();
+  const oc=new T.OrthographicCamera(-w/2000,w/2000,h/2000,-h/2000,0.01,RM*8);oc.up.set(...A.up);oc.position.copy(ctr).addScaledVector(n,RM*4);oc.lookAt(ctr);
+  // pla proper i llunyà ajustats al moble: amb un marge enorme la profunditat perd precisió i les arestes tapades per una xapa d'1 mm sortien com a vistes
+  {let smin=1e9,smax=-1e9;const bx=new T.Box3(),pv=new T.Vector3(),D0=RM*4;G.forEach(g=>{if(!g.visible||!g.userData.me)return;bx.setFromObject(g);if(bx.isEmpty())return;for(let k=0;k<8;k++){pv.set(k&1?bx.max.x:bx.min.x,k&2?bx.max.y:bx.min.y,k&4?bx.max.z:bx.min.z);const s=pv.sub(ctr).dot(n);if(s<smin)smin=s;if(s>smax)smax=s}});if(smax>smin){oc.near=Math.max(0.001,D0-smax-0.02);oc.far=D0-smin+0.02}}
+  oc.updateProjectionMatrix();
   const old=new T.Vector2();ren.getSize(old);const opr=ren.getPixelRatio();const lb=labs.map(d=>d.style.display);
-  let url=null;try{ren.setPixelRatio(1);ren.setSize(W,H,false);ren.setClearColor(0xffffff,1);ren.render(scn,oc);url=cv.toDataURL('image/png');if(!depth)throw 0;
+  let url=null;try{ren.setPixelRatio(1);ren.setSize(W,H,false);{const dw=gl0.drawingBufferWidth,dh=gl0.drawingBufferHeight;if(dw&&dh&&(dw<W||dh<H)){const f=Math.min(dw/W,dh/H)*0.98;pxmm*=f;W=Math.max(16,Math.floor(w*pxmm));H=Math.max(16,Math.floor(h*pxmm));ren.setSize(W,H,false)}}ren.setClearColor(0xffffff,1);ren.render(scn,oc);url=cv.toDataURL('image/png');if(!depth)throw 0;
    // passada de profunditat: només s'enganxa a les arestes del fons que es veuen
    const rt=new T.WebGLRenderTarget(W,H),dm=new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking,side:T.DoubleSide}),hidT=[];
    G.forEach(g=>{if(g.visible&&g.userData.mat&&g.userData.mat.transparent){g.visible=false;hidT.push(g)}});
    scn.overrideMaterial=dm;ren.setRenderTarget(rt);ren.setClearColor(0xffffff,1);ren.clear();ren.render(scn,oc);const buf=new Uint8Array(W*H*4);ren.readRenderTargetPixels(rt,0,0,W,H,buf);ren.setRenderTarget(null);scn.overrideMaterial=null;hidT.forEach(g=>g.visible=true);rt.dispose();dm.dispose();
    const D=new Float32Array(W*H);for(let k=0;k<W*H;k++)D[k]=(buf[4*k]/16777216+buf[4*k+1]/65536+buf[4*k+2]/256+buf[4*k+3])/255*255/256;
-   const near=oc.near,far=oc.far,cp=oc.position.x*A.tw[0]+oc.position.y*A.tw[1]+oc.position.z*A.tw[2],tol=0.004/(far-near);
-   const vis=(x,y,z)=>{const px=Math.floor((x-bb[0])*pxmm),py=Math.floor((y-bb[1])*pxmm);if(px<0||py<0||px>=W||py>=H)return false;const pd=(cp-z-near)/(far-near);let m=0;
-    for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const X=px+dx,Y=py+dy;if(X<0||Y<0||X>=W||Y>=H)continue;const v=D[Y*W+X];if(v>m)m=v}return pd<=m+tol};
-   const bP=[],bS=[];for(const e of ST.bgE){const v1=vis(e[0],e[1],e[2]),v2=vis(e[3],e[4],e[5]);if(v1)bP.push([e[0],e[1],e[6],'b']);if(v2)bP.push([e[3],e[4],e[6],'b']);
-    const L=Math.hypot(e[3]-e[0],e[4]-e[1])*pxmm,n=Math.max(2,Math.min(3000,Math.ceil(L/1.5)));const V=t=>vis(e[0]+(e[3]-e[0])*t,e[1]+(e[4]-e[1])*t,e[2]+(e[5]-e[2])*t);
+   // passada d'identitat: quina peça es veu a cada píxel (una aresta tapada per una altra peça, encara que sigui per 1 mm, no es dibuixa)
+   let ID=null;try{const rt2=new T.WebGLRenderTarget(W,H),om=[],hidL=[];G.forEach((g,i)=>{const me=g.userData.me;if(!me)return;const id=i+1;om.push([me,me.material]);me.material=new T.MeshBasicMaterial({color:new T.Color(((id>>16)&255)/255,((id>>8)&255)/255,(id&255)/255),side:T.DoubleSide});g.children.forEach(o=>{if(o.isLineSegments&&o.visible){o.visible=false;hidL.push(o)}})});
+    G.forEach(g=>{if(g.visible&&g.userData.mat&&g.userData.mat.transparent&&g.userData.me&&g.userData.me.visible){g.userData.me.visible=false;hidL.push(g.userData.me)}});
+    ren.setRenderTarget(rt2);ren.setClearColor(0x000000,1);ren.clear();ren.render(scn,oc);const b2=new Uint8Array(W*H*4);ren.readRenderTargetPixels(rt2,0,0,W,H,b2);ren.setRenderTarget(null);
+    om.forEach(([me,mt])=>{me.material.dispose();me.material=mt});hidL.forEach(o=>o.visible=true);rt2.dispose();ID=new Int32Array(W*H);for(let k=0;k<W*H;k++)ID[k]=((b2[4*k]<<16)|(b2[4*k+1]<<8)|b2[4*k+2])-1}catch(_){ID=null}
+   const near=oc.near,far=oc.far,cp=oc.position.x*A.tw[0]+oc.position.y*A.tw[1]+oc.position.z*A.tw[2],tol=0.004/(far-near),tolS=Math.max(0.0004,3*(far-near)/65536)/(far-near);
+   const vis=(x,y,z,pi)=>{const px=Math.floor((x-bb[0])*pxmm),py=Math.floor((y-bb[1])*pxmm);if(px<0||py<0||px>=W||py>=H)return false;const pd=(cp-z-near)/(far-near);let m=0,own=!ID;
+    for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const X=px+dx,Y=py+dy;if(X<0||Y<0||X>=W||Y>=H)continue;const v=D[Y*W+X];if(v>m)m=v;if(ID&&ID[Y*W+X]===pi)own=true}return pd<=m+tolS||(own&&pd<=m+tol)};
+   const bP=[],bS=[];for(const e of ST.bgE){const v1=vis(e[0],e[1],e[2],e[6]),v2=vis(e[3],e[4],e[5],e[6]);if(v1)bP.push([e[0],e[1],e[6],'b']);if(v2)bP.push([e[3],e[4],e[6],'b']);
+    const L=Math.hypot(e[3]-e[0],e[4]-e[1])*pxmm,n=Math.max(2,Math.min(3000,Math.ceil(L/1.5)));const V=t=>vis(e[0]+(e[3]-e[0])*t,e[1]+(e[4]-e[1])*t,e[2]+(e[5]-e[2])*t,e[6]);
     // el límit entre visible i tapat es busca amb precisió (bisecció), perquè les línies arribin fins on toca
     const edge=(ta,tb,va)=>{for(let it=0;it<10;it++){const tm=(ta+tb)/2;if(V(tm)===va)ta=tm;else tb=tm}return va?ta:tb};
     let st=-1,prevV=v1,prevT=0;const P2=t=>[e[0]+(e[3]-e[0])*t,e[1]+(e[4]-e[1])*t];
@@ -1514,7 +1526,7 @@ drawSteps();drawInfo();drawParts();apply();
  const pBox=V=>{const a=toP([V.r[0],V.r[3]],V),b=toP([V.r[2],V.r[1]],V);return[a[0],a[1],b[0],b[1]]};
  const inV=(x,y,V)=>{const b=pBox(V);if(V.sh==='c'){const cx=(b[0]+b[2])/2,cy=(b[1]+b[3])/2;return Math.hypot(x-cx,y-cy)<=(b[2]-b[0])/2}return x>=b[0]&&x<=b[2]&&y>=b[1]&&y<=b[3]};
  const viewAt=(x,y)=>{for(let k=ST.det.length;k>=1;k--)if(inV(x,y,ST.det[k-1]))return k;return 0};
- const f1=v=>Math.round(v*100)/100;
+ const f1=v=>Math.round(v*1000)/1000;
  const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
  function dimSvg(d,k,on){if(d.k==='r'||d.k==='d'||d.k==='ang')return dimSvg2(d,k,on);const V=vOf(d.v||0),A=toP(d.p1,V),B=toP(d.p2,V),O=toP(d.o,V);let u,n,val;
   if(d.k==='h'){u=[1,0];val=Math.abs(d.p2[0]-d.p1[0])}else if(d.k==='v'){u=[0,-1];val=Math.abs(d.p2[1]-d.p1[1])}else{const L=Math.hypot(B[0]-A[0],B[1]-A[1])||1;u=[(B[0]-A[0])/L,(B[1]-A[1])/L];val=Math.hypot(d.p2[0]-d.p1[0],d.p2[1]-d.p1[1])}
@@ -1602,7 +1614,7 @@ drawSteps();drawInfo();drawParts();apply();
  function viewSvg(V,vk){const s=V.s,r=V.r;let o='';
   if(ST.bg&&V.img){const A=toP([r[0],r[3]],V);o+=`<image href="${V.img}" x="${f1(A[0])}" y="${f1(A[1])}" width="${f1((r[2]-r[0])/s)}" height="${f1((r[3]-r[1])/s)}" opacity=".4" preserveAspectRatio="none"/>`}
   // arestes visibles del fons, en línia (com el tall)
-  if(ST.lin&&ST.bgL&&ST.bgL.length){const pb=pBox(V),mg=2;let d='';const f2=v=>Math.round(v*100)/100;
+  if(ST.lin&&ST.bgL&&ST.bgL.length){const pb=pBox(V),mg=2;let d='';const f2=v=>Math.round(v*1000)/1000;
    for(const sg of ST.bgL){const a=toP(sg[0],V),b=toP(sg[1],V);if((a[0]<pb[0]-mg&&b[0]<pb[0]-mg)||(a[0]>pb[2]+mg&&b[0]>pb[2]+mg)||(a[1]<pb[1]-mg&&b[1]<pb[1]-mg)||(a[1]>pb[3]+mg&&b[1]>pb[3]+mg))continue;if(Math.hypot(b[0]-a[0],b[1]-a[1])<0.02)continue;d+=`M${f2(a[0])} ${f2(a[1])}L${f2(b[0])} ${f2(b[1])}`}
    if(d){const vw=!ST.cut.length;o+=`<path d="${d}" fill="none" stroke="${vw?"#000":"#2a2a2a"}" stroke-linecap="round" stroke-linejoin="round" ${SW(V.main?(vw?.25:.13):.18)}/>`}}
   ST.cut.forEach((c,ci)=>{const d=c.loops.map(L=>'M'+L.map(p=>{const q=toP(p,V);return f1(q[0])+' '+f1(q[1])}).join('L')+(Math.hypot(L[0][0]-L[L.length-1][0],L[0][1]-L[L.length-1][1])<0.2?'Z':'')).join('');
